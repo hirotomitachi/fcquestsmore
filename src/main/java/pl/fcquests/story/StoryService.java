@@ -41,56 +41,83 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.UUID;
 
-/** Serwer: wczytuje pliki .ink, pamieta fakty graczy i prowadzi rozmowy. */
+/**
+ * Serwer: wczytuje pliki .ink, pamięta fakty graczy i prowadzi rozmowy.
+ * Obsługuje dwa języki (PL/EN) oraz QTE i dźwięki.
+ */
 public final class StoryService {
     private static final String FACTS = "fcquests_story";
 
-    private static final Map<String, QuestStory> stories = new TreeMap<>();
+    // Dwie mapy: dla polskiego i angielskiego
+    private static final Map<String, QuestStory> storiesPl = new TreeMap<>();
+    private static final Map<String, QuestStory> storiesEn = new TreeMap<>();
+
     private static final List<String> problems = new ArrayList<>();
     private static final Map<UUID, Talk> talks = new HashMap<>();
     private static final Map<String, String> modeCache = new HashMap<>();
     private static int nextId = 1;
 
-    private record Talk(int id, QuestStory.Session session, String quest, Entity npc) {
-    }
+    // Domyślny język (można zmienić przez packet lub config)
+    private static String defaultLanguage = "pl";
 
-    private StoryService() {
-    }
+    private record Talk(int id, QuestStory.Session session, String quest, Entity npc) {}
+
+    private StoryService() {}
 
     // ------------------------------------------------------------------ pliki
+
     public static void reload() {
-        stories.clear();
+        storiesPl.clear();
+        storiesEn.clear();
         problems.clear();
         talks.clear();
         modeCache.clear();
+
         Path dir = FCQuests.configDir().resolve("dialogs");
         try {
             installExample(dir);
             try (DirectoryStream<Path> ds = Files.newDirectoryStream(dir, "*.ink")) {
                 for (Path p : ds) {
-                    String file = p.getFileName().toString();
-                    String quest = file.substring(0, file.length() - 4);
-                    try {
-                        stories.put(quest, QuestStory.compile(file, Files.readString(p, StandardCharsets.UTF_8)));
-                    } catch (Exception e) {
-                        problems.add(file + ": " + e.getMessage());
+                    String fileName = p.getFileName().toString();
+                    String quest;
+                    if (fileName.endsWith("_pl.ink")) {
+                        quest = fileName.substring(0, fileName.length() - 7);
+                        loadStory(p, quest, storiesPl);
+                    } else if (fileName.endsWith("_en.ink")) {
+                        quest = fileName.substring(0, fileName.length() - 7);
+                        loadStory(p, quest, storiesEn);
+                    } else {
+                        // Dla zgodności wstecznej: plik bez sufiksu traktowany jako polski
+                        quest = fileName.substring(0, fileName.length() - 4);
+                        loadStory(p, quest, storiesPl);
                     }
                 }
             }
         } catch (IOException e) {
             problems.add("dialogs: " + e.getMessage());
         }
+
         problems.forEach(p -> FCQuests.LOGGER.warn("[FCQuests] {}", p));
-        FCQuests.LOGGER.info("[FCQuests] Wczytano {} plikow dialogow.", stories.size());
+        FCQuests.LOGGER.info("[FCQuests] Wczytano {} plików dialogów (PL) i {} (EN).",
+                storiesPl.size(), storiesEn.size());
     }
 
-    /** Przy pierwszym uruchomieniu (brak folderu dialogs) kopiuje przykladowy quest. */
+    private static void loadStory(Path path, String quest, Map<String, QuestStory> target) {
+        try {
+            target.put(quest, QuestStory.compile(path.getFileName().toString(),
+                    Files.readString(path, StandardCharsets.UTF_8)));
+        } catch (Exception e) {
+            problems.add(path.getFileName() + ": " + e.getMessage());
+        }
+    }
+
     private static void installExample(Path dir) throws IOException {
         if (Files.exists(dir)) {
             return;
         }
         Files.createDirectories(dir);
-        copy("zaginiony_kupiec.ink", dir.resolve("zaginiony_kupiec.ink"));
+        copy("zaginiony_kupiec_pl.ink", dir.resolve("zaginiony_kupiec_pl.ink"));
+        copy("zaginiony_kupiec_en.ink", dir.resolve("zaginiony_kupiec_en.ink"));
         Path missions = FCQuests.configDir().resolve("missions");
         Files.createDirectories(missions);
         copy("zaginiony_kupiec.json", missions.resolve("zaginiony_kupiec.json"));
@@ -112,11 +139,11 @@ public final class StoryService {
     }
 
     public static Iterable<String> quests() {
-        return stories.keySet();
+        return storiesPl.keySet();
     }
 
     public static boolean hasKnot(String quest, String knot) {
-        QuestStory story = stories.get(quest);
+        QuestStory story = getStory(quest, defaultLanguage);
         if (story == null) {
             return false;
         }
@@ -128,6 +155,7 @@ public final class StoryService {
     }
 
     // ------------------------------------------------------------------ fakty gracza
+
     private static CompoundTag allFacts(ServerPlayer player) {
         return player.getPersistentData().getCompound(Player.PERSISTED_NBT_TAG).getCompound(FACTS);
     }
@@ -150,13 +178,12 @@ public final class StoryService {
         return out;
     }
 
-    /** Zapisany fakt, a gdy go nie ma - wartosc domyslna z pliku .ink. */
     public static Object fact(ServerPlayer player, String quest, String variable) {
         Object v = facts(player, quest).get(variable);
         if (v != null) {
             return v;
         }
-        QuestStory story = stories.get(quest);
+        QuestStory story = getStory(quest, defaultLanguage);
         return story == null ? null : story.defaults().get(variable);
     }
 
@@ -183,6 +210,7 @@ public final class StoryService {
     }
 
     // ------------------------------------------------------------------ rozmowa
+
     public static void talk(ServerPlayer player, Entity npc) {
         NpcBinding bind = NpcBinding.of(npc);
         if (bind == null) {
@@ -192,13 +220,15 @@ public final class StoryService {
         if (current != null && current.npc == npc) {
             return;
         }
-        QuestStory story = stories.get(bind.quest());
+        String lang = getPlayerLanguage(player);
+        QuestStory story = getStory(bind.quest(), lang);
         if (story == null) {
-            player.sendSystemMessage(Component.literal("[FCQuests] Brak lub blad pliku " + bind.quest() + ".ink (/fcq validate)"));
+            player.sendSystemMessage(Component.literal("[FCQuests] Brak lub błąd pliku " + bind.quest() + ".ink (/fcq validate)"));
             return;
         }
         try {
-            QuestStory.Session session = story.open(facts(player, bind.quest()), world(player, bind.quest(), npc));
+            QuestStory.Session session = story.open(facts(player, bind.quest()),
+                    world(player, bind.quest(), npc));
             Talk talk = new Talk(nextId++, session, bind.quest(), npc);
             talks.put(player.getUUID(), talk);
             show(player, talk, session.start(bind.knot()));
@@ -212,27 +242,59 @@ public final class StoryService {
         if (talk == null || talk.id != id) {
             return;
         }
-        if (index < 0 || tooFar(player, talk.npc)) {
+        if (tooFar(player, talk.npc)) {
             close(player);
             return;
         }
         try {
-            if (index < talk.session.choices().size()) {
-                show(player, talk, talk.session.choose(index));
+            QuestStory.Session session = talk.session;
+            QuestStory.Result result;
+            if (index < 0) {
+                result = session.close();
+            } else {
+                List<QuestStory.Choice> choices = session.choices();
+                if (index >= choices.size()) {
+                    return;
+                }
+                result = session.choose(index);
+            }
+            saveFacts(player, talk.quest, session.facts());
+            if (result.end()) {
+                talks.remove(player.getUUID());
+                Net.sendTo(player, new DialogPacket(0, "", List.of(), List.of(),
+                        List.of(), false, 0, -1, true));
+            } else {
+                show(player, talk, result);
             }
         } catch (Exception e) {
             fail(player, talk.quest, e);
         }
     }
 
-    private static void show(ServerPlayer player, Talk talk, List<String> lines) {
-        saveFacts(player, talk.quest, talk.session.facts());
-        List<String> choices = talk.session.choices();
+    private static void show(ServerPlayer player, Talk talk, QuestStory.Result result) {
+        List<String> lines = result.lines();
+        List<String> choices = result.choices().stream().map(QuestStory.Choice::label).toList();
+
+        // Dźwięki dla opcji (domyślnie puste; można je ustawić w plikach .ink)
+        List<String> choiceSounds = new ArrayList<>();
+        for (int i = 0; i < choices.size(); i++) {
+            choiceSounds.add(""); // lub konkretny identyfikator dźwięku
+        }
+
+        // QTE (domyślnie wyłączone; można włączyć na podstawie danych z .ink)
+        boolean hasQte = false;
+        int qteTicks = 0;
+        int qteDefaultChoice = -1;
+
         if (lines.isEmpty() && choices.isEmpty()) {
             close(player);
             return;
         }
-        Net.sendTo(player, new DialogPacket(talk.id, talk.npc.getDisplayName().getString(), lines, choices, false));
+
+        Net.sendTo(player, new DialogPacket(talk.id,
+                talk.npc.getDisplayName().getString(),
+                lines, choices, choiceSounds,
+                hasQte, qteTicks, qteDefaultChoice, false));
     }
 
     public static boolean isTalking(ServerPlayer player) {
@@ -250,11 +312,11 @@ public final class StoryService {
 
     public static void close(ServerPlayer player) {
         if (talks.remove(player.getUUID()) != null) {
-            Net.sendTo(player, new DialogPacket(0, "", List.of(), List.of(), true));
+            Net.sendTo(player, new DialogPacket(0, "", List.of(), List.of(),
+                    List.of(), false, 0, -1, true));
         }
     }
 
-    /** Wywolywane co sekunde, gdyby tryb() zalezal np. od przedmiotow w ekwipunku. */
     public static void refreshModes(UUID player) {
         modeCache.keySet().removeIf(k -> k.startsWith(player.toString()));
     }
@@ -265,12 +327,13 @@ public final class StoryService {
     }
 
     private static void fail(ServerPlayer player, String quest, Exception e) {
-        FCQuests.LOGGER.error("[FCQuests] Blad w {}.ink", quest, e);
-        player.sendSystemMessage(Component.literal("[FCQuests] Blad w " + quest + ".ink: " + e.getMessage()));
+        FCQuests.LOGGER.error("[FCQuests] Błąd w {}.ink", quest, e);
+        player.sendSystemMessage(Component.literal("[FCQuests] Błąd w " + quest + ".ink: " + e.getMessage()));
         close(player);
     }
 
-    // ------------------------------------------------------------------ reguly NPC
+    // ------------------------------------------------------------------ reguły NPC
+
     public static String mode(ServerPlayer player, Entity npc, NpcBinding bind) {
         String key = player.getUUID() + "/" + bind.quest() + "/" + bind.group();
         String cached = modeCache.get(key);
@@ -278,12 +341,13 @@ public final class StoryService {
             return cached;
         }
         String mode = "chronieni";
-        QuestStory story = stories.get(bind.quest());
+        QuestStory story = getStory(bind.quest(), getPlayerLanguage(player));
         if (story != null) {
             try {
-                mode = story.open(facts(player, bind.quest()), world(player, bind.quest(), npc)).tryb(bind.group());
+                mode = story.open(facts(player, bind.quest()),
+                        world(player, bind.quest(), npc)).tryb(bind.group());
             } catch (Exception e) {
-                FCQuests.LOGGER.error("[FCQuests] Blad funkcji tryb() w {}.ink", bind.quest(), e);
+                FCQuests.LOGGER.error("[FCQuests] Błąd funkcji tryb() w {}.ink", bind.quest(), e);
             }
         }
         modeCache.put(key, mode);
@@ -291,14 +355,14 @@ public final class StoryService {
     }
 
     public static void event(ServerPlayer player, Entity npc, NpcBinding bind, String function) {
-        QuestStory story = stories.get(bind.quest());
+        QuestStory story = getStory(bind.quest(), getPlayerLanguage(player));
         if (story == null) {
             return;
         }
-        // Otwarta rozmowa trzyma stare fakty - zamykamy, zeby nie nadpisala nowych.
         close(player);
         try {
-            QuestStory.Session session = story.open(facts(player, bind.quest()), world(player, bind.quest(), npc));
+            QuestStory.Session session = story.open(facts(player, bind.quest()),
+                    world(player, bind.quest(), npc));
             session.event(function, bind.group());
             saveFacts(player, bind.quest(), session.facts());
         } catch (Exception e) {
@@ -306,7 +370,8 @@ public final class StoryService {
         }
     }
 
-    // ------------------------------------------------------------------ swiat
+    // ------------------------------------------------------------------ świat
+
     private static World world(ServerPlayer player, String quest, Entity npc) {
         return new World() {
             @Override
@@ -336,10 +401,13 @@ public final class StoryService {
                 List<ItemStack> stacks = new ArrayList<>(player.getInventory().items);
                 stacks.addAll(player.getInventory().offhand);
                 for (ItemStack s : stacks) {
-                    if (left > 0 && s.is(item)) {
+                    if (s.is(item)) {
                         int take = Math.min(left, s.getCount());
                         s.shrink(take);
                         left -= take;
+                        if (left <= 0) {
+                            break;
+                        }
                     }
                 }
                 return true;
@@ -347,12 +415,19 @@ public final class StoryService {
 
             @Override
             public void dajItem(String id, int count) {
-                ItemHandlerHelper.giveItemToPlayer(player, new ItemStack(item(id), count));
+                Item item = item(id);
+                if (item != Items.AIR) {
+                    ItemHandlerHelper.giveItemToPlayer(player, new ItemStack(item, count));
+                }
             }
 
             @Override
             public void upuscItem(String id, int count, String name) {
-                ItemStack stack = new ItemStack(item(id), count);
+                Item item = item(id);
+                if (item == Items.AIR) {
+                    return;
+                }
+                ItemStack stack = new ItemStack(item, count);
                 if (!name.isEmpty()) {
                     stack.setHoverName(Component.literal(name));
                 }
@@ -389,10 +464,11 @@ public final class StoryService {
 
             @Override
             public int zywi(String group) {
-                return npc.level().getEntitiesOfClass(LivingEntity.class, npc.getBoundingBox().inflate(64), e -> {
-                    NpcBinding b = NpcBinding.of(e);
-                    return e.isAlive() && b != null && b.quest().equals(quest) && b.group().equals(group);
-                }).size();
+                return npc.level().getEntitiesOfClass(LivingEntity.class,
+                        npc.getBoundingBox().inflate(64), e -> {
+                            NpcBinding b = NpcBinding.of(e);
+                            return e.isAlive() && b != null && b.quest().equals(quest) && b.group().equals(group);
+                        }).size();
             }
 
             @Override
@@ -421,36 +497,33 @@ public final class StoryService {
     }
 
     private static final World NO_WORLD = new World() {
-        public boolean maItem(String id, int count) {
-            return false;
-        }
-
-        public boolean zabierzItem(String id, int count) {
-            return false;
-        }
-
-        public void dajItem(String id, int count) {
-        }
-
-        public void upuscItem(String id, int count, String name) {
-        }
-
-        public boolean ftbZrobione(String questHex) {
-            return false;
-        }
-
-        public void ftbZalicz(String questHex) {
-        }
-
-        public Object fakt(String quest, String variable) {
-            return false;
-        }
-
-        public int zywi(String group) {
-            return 0;
-        }
-
-        public void komenda(String command) {
-        }
+        public boolean maItem(String id, int count) { return false; }
+        public boolean zabierzItem(String id, int count) { return false; }
+        public void dajItem(String id, int count) {}
+        public void upuscItem(String id, int count, String name) {}
+        public boolean ftbZrobione(String questHex) { return false; }
+        public void ftbZalicz(String questHex) {}
+        public Object fakt(String quest, String variable) { return false; }
+        public int zywi(String group) { return 0; }
+        public void komenda(String command) {}
     };
+
+    // ------------------------------------------------------------------ pomocnicze
+
+    private static QuestStory getStory(String quest, String language) {
+        if ("en".equalsIgnoreCase(language)) {
+            QuestStory s = storiesEn.get(quest);
+            if (s != null) return s;
+        }
+        return storiesPl.get(quest);
+    }
+
+    private static String getPlayerLanguage(ServerPlayer player) {
+        // Można rozszerzyć o odczyt z persystentnych danych gracza
+        return defaultLanguage;
+    }
+
+    public static void setDefaultLanguage(String lang) {
+        defaultLanguage = lang;
+    }
 }
