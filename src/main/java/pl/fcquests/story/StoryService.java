@@ -16,6 +16,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.ai.attributes.Attribute;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
@@ -24,6 +25,7 @@ import net.minecraft.world.item.Items;
 import net.minecraftforge.items.ItemHandlerHelper;
 import net.minecraftforge.registries.ForgeRegistries;
 import pl.fcquests.FCQuests;
+import pl.fcquests.attribute.ModAttributes;
 import pl.fcquests.net.DialogPacket;
 import pl.fcquests.net.Net;
 
@@ -43,6 +45,7 @@ import java.util.UUID;
 
 public final class StoryService {
     private static final String FACTS = "fcquests_story";
+    private static final String TEST_FLAG = ".test_quest_enabled";
 
     private static final Map<String, QuestStory> storiesPl = new TreeMap<>();
     private static final Map<String, QuestStory> storiesEn = new TreeMap<>();
@@ -52,10 +55,36 @@ public final class StoryService {
     private static final Map<String, String> modeCache = new HashMap<>();
     private static int nextId = 1;
     private static String defaultLanguage = "pl";
+    private static boolean testQuestEnabled = false;
 
     private record Talk(int id, QuestStory.Session session, String quest, Entity npc) {}
 
     private StoryService() {}
+
+    // ------------------------------------------------------------------ test flag
+
+    private static Path testFlagPath() {
+        return FCQuests.configDir().resolve(TEST_FLAG);
+    }
+
+    public static boolean isTestQuestEnabled() {
+        return Files.exists(testFlagPath());
+    }
+
+    public static void setTestQuestEnabled(boolean enabled) {
+        try {
+            Path flag = testFlagPath();
+            if (enabled) {
+                Files.createDirectories(flag.getParent());
+                Files.writeString(flag, "true");
+            } else {
+                Files.deleteIfExists(flag);
+            }
+        } catch (IOException e) {
+            FCQuests.LOGGER.warn("[FCQuests] Nie udało się zapisać flagi test questa", e);
+        }
+        reload();
+    }
 
     // ------------------------------------------------------------------ pliki
 
@@ -65,6 +94,7 @@ public final class StoryService {
         problems.clear();
         talks.clear();
         modeCache.clear();
+        testQuestEnabled = isTestQuestEnabled();
 
         Path dir = FCQuests.configDir().resolve("dialogs");
         try {
@@ -72,6 +102,10 @@ public final class StoryService {
             try (DirectoryStream<Path> ds = Files.newDirectoryStream(dir, "*.ink")) {
                 for (Path p : ds) {
                     String fileName = p.getFileName().toString();
+                    // Pomiń pliki test_quest_* jeśli test wyłączony
+                    if (fileName.startsWith("test_quest_") && !testQuestEnabled) {
+                        continue;
+                    }
                     String quest;
                     if (fileName.endsWith("_pl.ink")) {
                         quest = fileName.substring(0, fileName.length() - 7);
@@ -90,8 +124,8 @@ public final class StoryService {
         }
 
         problems.forEach(p -> FCQuests.LOGGER.warn("[FCQuests] {}", p));
-        FCQuests.LOGGER.info("[FCQuests] Wczytano {} plików dialogów (PL) i {} (EN).",
-                storiesPl.size(), storiesEn.size());
+        FCQuests.LOGGER.info("[FCQuests] Wczytano {} plików dialogów (PL) i {} (EN). Test quest: {}",
+                storiesPl.size(), storiesEn.size(), testQuestEnabled ? "ON" : "OFF");
     }
 
     private static void loadStory(Path path, String quest, Map<String, QuestStory> target) {
@@ -104,13 +138,18 @@ public final class StoryService {
     }
 
     private static void installExample(Path dir) throws IOException {
-        if (Files.exists(dir)) return;
         Files.createDirectories(dir);
         copy("zaginiony_kupiec_pl.ink", dir.resolve("zaginiony_kupiec_pl.ink"));
         copy("zaginiony_kupiec_en.ink", dir.resolve("zaginiony_kupiec_en.ink"));
         Path missions = FCQuests.configDir().resolve("missions");
         Files.createDirectories(missions);
         copy("zaginiony_kupiec.json", missions.resolve("zaginiony_kupiec.json"));
+
+        // Pliki testowe tylko jeśli test włączony
+        if (testQuestEnabled) {
+            copy("test_quest_pl.ink", dir.resolve("test_quest_pl.ink"));
+            copy("test_quest_en.ink", dir.resolve("test_quest_en.ink"));
+        }
     }
 
     private static void copy(String name, Path target) throws IOException {
@@ -191,7 +230,7 @@ public final class StoryService {
         String lang = getPlayerLanguage(player);
         QuestStory story = getStory(bind.quest(), lang);
         if (story == null) {
-            player.sendSystemMessage(Component.literal("[FCQuests] Brak lub błąd pliku " + bind.quest() + ".ink (/fcq validate)"));
+            player.sendSystemMessage(Component.literal("[FCQuests] Brak lub błąd pliku " + bind.quest() + ".ink (/fc validate)"));
             return;
         }
         try {
@@ -216,7 +255,6 @@ public final class StoryService {
         try {
             QuestStory.Session session = talk.session;
             if (index < 0) {
-                // Zamknięcie rozmowy
                 talks.remove(player.getUUID());
                 Net.sendTo(player, new DialogPacket(0, "", List.of(), List.of(),
                         List.of(), false, 0, -1, true));
@@ -228,7 +266,6 @@ public final class StoryService {
             saveFacts(player, talk.quest, session.facts());
             List<String> newChoices = session.choices();
             if (lines.isEmpty() && newChoices.isEmpty()) {
-                // Koniec dialogu
                 talks.remove(player.getUUID());
                 Net.sendTo(player, new DialogPacket(0, "", List.of(), List.of(),
                         List.of(), false, 0, -1, true));
@@ -241,12 +278,10 @@ public final class StoryService {
     }
 
     private static void show(ServerPlayer player, Talk talk, List<String> lines, List<String> choices) {
-        // Dźwięki dla opcji (domyślnie puste; można rozszerzyć)
         List<String> choiceSounds = new ArrayList<>();
         for (int i = 0; i < choices.size(); i++) {
             choiceSounds.add("");
         }
-        // QTE (domyślnie wyłączone)
         boolean hasQte = false;
         int qteTicks = 0;
         int qteDefaultChoice = -1;
@@ -342,6 +377,7 @@ public final class StoryService {
                 for (ItemStack s : player.getInventory().offhand) if (s.is(item)) found += s.getCount();
                 return item != Items.AIR && found >= count;
             }
+
             @Override public boolean zabierzItem(String id, int count) {
                 if (!maItem(id, count)) return false;
                 Item item = item(id);
@@ -358,10 +394,12 @@ public final class StoryService {
                 }
                 return true;
             }
+
             @Override public void dajItem(String id, int count) {
                 Item item = item(id);
                 if (item != Items.AIR) ItemHandlerHelper.giveItemToPlayer(player, new ItemStack(item, count));
             }
+
             @Override public void upuscItem(String id, int count, String name) {
                 Item item = item(id);
                 if (item == Items.AIR) return;
@@ -372,6 +410,7 @@ public final class StoryService {
                 drop.setUnlimitedLifetime();
                 npc.level().addFreshEntity(drop);
             }
+
             @Override public boolean ftbZrobione(String questHex) {
                 try {
                     BaseQuestFile file = FTBQuestsAPI.api().getQuestFile(false);
@@ -380,15 +419,18 @@ public final class StoryService {
                     return q != null && data.isCompleted(q);
                 } catch (Exception e) { return false; }
             }
+
             @Override public void ftbZalicz(String questHex) {
                 if (questHex.matches("[0-9A-Fa-f]{1,16}")) {
                     run("ftbquests change_progress " + player.getGameProfile().getName() + " complete " + questHex);
                 }
             }
+
             @Override public Object fakt(String otherQuest, String variable) {
                 Object v = fact(player, otherQuest, variable);
                 return v == null ? false : v;
             }
+
             @Override public int zywi(String group) {
                 return npc.level().getEntitiesOfClass(LivingEntity.class,
                         npc.getBoundingBox().inflate(64), e -> {
@@ -396,9 +438,28 @@ public final class StoryService {
                             return e.isAlive() && b != null && b.quest().equals(quest) && b.group().equals(group);
                         }).size();
             }
+
             @Override public void komenda(String command) {
-                run(command.replace("{gracz}", player.getGameProfile().getName()));
+                String cmd = command.replace("{gracz}", player.getGameProfile().getName());
+                MinecraftServer server = player.getServer();
+                if (server == null) return;
+                var source = player.createCommandSourceStack().withPermission(4);
+                server.getCommands().performPrefixedCommand(source, cmd);
             }
+
+            @Override public boolean maAtrybut(String attributeName, float minValue) {
+                Attribute attr = switch (attributeName.toLowerCase()) {
+                    case "insight" -> ModAttributes.INSIGHT.get();
+                    case "body" -> ModAttributes.BODY.get();
+                    case "reflex" -> ModAttributes.REFLEX.get();
+                    case "chaos_knowledge" -> ModAttributes.CHAOS_KNOWLEDGE.get();
+                    case "cool" -> ModAttributes.COOL.get();
+                    default -> null;
+                };
+                if (attr == null || player.getAttribute(attr) == null) return false;
+                return player.getAttributeValue(attr) >= minValue;
+            }
+
             private void run(String command) {
                 MinecraftServer server = player.getServer();
                 if (server != null) {
@@ -406,6 +467,7 @@ public final class StoryService {
                             server.createCommandSourceStack().withSuppressedOutput(), command);
                 }
             }
+
             private Item item(String id) {
                 ResourceLocation rl = ResourceLocation.tryParse(id);
                 Item item = rl == null ? null : ForgeRegistries.ITEMS.getValue(rl);
@@ -428,7 +490,10 @@ public final class StoryService {
         public Object fakt(String quest, String variable) { return false; }
         public int zywi(String group) { return 0; }
         public void komenda(String command) {}
+        public boolean maAtrybut(String attributeName, float minValue) { return false; }
     };
+
+    // ------------------------------------------------------------------ pomocnicze
 
     private static QuestStory getStory(String quest, String language) {
         if ("en".equalsIgnoreCase(language)) {
