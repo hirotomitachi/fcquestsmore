@@ -5,10 +5,13 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
+import net.minecraft.client.resources.sounds.SoundInstance;
 import net.minecraft.client.sounds.SoundManager;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.sounds.SoundEvent;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.util.FormattedCharSequence;
 import net.minecraftforge.registries.ForgeRegistries;
 import pl.fcquests.config.ClientConfig;
 import pl.fcquests.net.DialogChoicePacket;
@@ -20,7 +23,7 @@ import java.util.List;
 
 public class DialogScreen extends Screen {
     private DialogPacket dialog;
-    private final List<int[]> hitboxes = new ArrayList<>(); // {indeks, y1, y2}
+    private final List<int[]> hitboxes = new ArrayList<>();
     private int panelX, panelW;
     private int scroll;
     private int maxScroll;
@@ -69,7 +72,6 @@ public class DialogScreen extends Screen {
             qteTicksRemaining--;
             if (qteTicksRemaining <= 0) {
                 qteActive = false;
-                // Automatyczny wybór domyślnej opcji
                 if (qteDefaultChoice >= 0 && qteDefaultChoice < dialog.choices.size()) {
                     pick(qteDefaultChoice);
                 }
@@ -79,7 +81,6 @@ public class DialogScreen extends Screen {
 
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
-        // Kolory z configu
         int bg = parseColor(ClientConfig.INSTANCE.colorBackground.get());
         int border = parseColor(ClientConfig.INSTANCE.colorBorder.get());
         int titleColor = parseColor(ClientConfig.INSTANCE.colorTitle.get());
@@ -113,14 +114,11 @@ public class DialogScreen extends Screen {
         int panelH = 24 + textH + 8 + optionsH + 4;
         int top = height - panelH - 8;
 
-        // Tło i ramka
         g.fill(panelX, top, panelX + panelW, top + panelH, bg);
         g.fill(panelX, top, panelX + panelW, top + 1, border);
 
-        // Tytuł
         g.drawString(font, title, panelX + 8, top + 7, titleColor, false);
 
-        // Tekst
         int y = top + 22;
         g.enableScissor(panelX, y, panelX + panelW, y + textH);
         for (int i = 0; i < text.size(); i++) {
@@ -129,7 +127,6 @@ public class DialogScreen extends Screen {
         g.disableScissor();
         y += textH + 8;
 
-        // Opcje
         hitboxes.clear();
         for (int i = 0; i < options.size(); i++) {
             int h = options.get(i).size() * lineH;
@@ -146,7 +143,6 @@ public class DialogScreen extends Screen {
             y += h + 3;
         }
 
-        // Pasek QTE (nad dialogiem)
         if (qteActive) {
             int barWidth = panelW - 16;
             int barX = panelX + 8;
@@ -154,7 +150,6 @@ public class DialogScreen extends Screen {
             int barHeight = 4;
             float progress = (float) qteTicksRemaining / (float) qteTotalTicks;
             int filled = (int) (barWidth * progress);
-            // Pasek "ucieka" od prawej do lewej: rysujemy tylko pozostałą część
             g.fill(barX + (barWidth - filled), barY, barX + barWidth, barY + barHeight, 0xFFFF4444);
         }
     }
@@ -163,7 +158,6 @@ public class DialogScreen extends Screen {
         if (dialog.choices.isEmpty()) {
             onClose();
         } else if (i < dialog.choices.size()) {
-            // Odtwórz dźwięk dla tej opcji (jeśli istnieje)
             if (i < dialog.choiceSounds.size()) {
                 String soundId = dialog.choiceSounds.get(i);
                 if (soundId != null && !soundId.isEmpty()) {
@@ -180,9 +174,9 @@ public class DialogScreen extends Screen {
         float volume = ClientConfig.INSTANCE.dialogSoundVolume.get().floatValue();
         SoundManager manager = Minecraft.getInstance().getSoundManager();
         SimpleSoundInstance instance = new SimpleSoundInstance(
-                event, net.minecraft.sounds.SoundSource.MASTER, volume, 1.0f,
-                net.minecraft.client.resources.sounds.SoundInstance.Attenuation.NONE,
-                0, 0, 0, false
+                event, SoundSource.MASTER, volume, 1.0f,
+                SoundInstance.createUnseededRandom(),
+                0, 0, 0
         );
         manager.play(instance);
         this.currentSound = instance;
@@ -239,7 +233,7 @@ public class DialogScreen extends Screen {
     private static int parseColor(String hex) {
         if (hex == null || hex.isEmpty()) return 0xFFFFFFFF;
         if (hex.startsWith("#")) hex = hex.substring(1);
-        if (hex.length() == 6) hex = "FF" + hex; // dodaj alfa, jeśli brak
+        if (hex.length() == 6) hex = "FF" + hex;
         return (int) Long.parseLong(hex, 16);
     }
 }
