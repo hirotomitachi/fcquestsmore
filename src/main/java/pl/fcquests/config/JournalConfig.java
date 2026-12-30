@@ -16,6 +16,12 @@ public final class JournalConfig {
     public static final ForgeConfigSpec.ConfigValue<List<? extends String>> ALWAYS_VISIBLE_WAYPOINTS;
     public static final ForgeConfigSpec.ConfigValue<String> MARKER_COLOR;
     public static final ForgeConfigSpec.ConfigValue<String> MARKER_SYMBOL;
+    public final ForgeConfigSpec.BooleanValue testQuestEnabled;
+
+// w konstruktorze:
+testQuestEnabled = builder
+    .comment("Czy przykładowy quest testowy ma być aktywny (tylko do testów)")
+    .define("testQuestEnabled", false);
 
     static {
         ForgeConfigSpec.Builder b = new ForgeConfigSpec.Builder();
