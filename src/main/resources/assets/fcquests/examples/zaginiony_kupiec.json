@@ -1,0 +1,21 @@
+{
+  "id": "zaginiony_kupiec",
+  "title": "Zaginiony kupiec",
+  "recommendedLevel": 3,
+  "icon": "fcquests:lista_kupca",
+  "description": [ "Siostra kupca prosi o odnalezienie brata, który nie wrócił z towarem." ],
+  "startIf": "zaginiony_kupiec.zadanie_przyjete",
+  "completeIf": "zaginiony_kupiec.zakonczenie",
+  "subquests": [
+    {
+      "title": "Odnajdź brata",
+      "description": [ "Szedł traktem na północ, koło jeziora. Miejscowi mówią, że kto tam wpadnie, ten ginie." ],
+      "doneIf": "zaginiony_kupiec.cialo_zbadane"
+    },
+    {
+      "title": "Ustal prawdę i wróć do siostry",
+      "description": [ "Kupiec nie żyje. Możesz rozejrzeć się po okolicy albo od razu wrócić do siostry." ],
+      "doneIf": "zaginiony_kupiec.zakonczenie"
+    }
+  ]
+}
