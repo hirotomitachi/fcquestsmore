@@ -21,4 +21,5 @@ public interface World {
     int zywi(String group);
 
     void komenda(String command);
+    boolean maAtrybut(String attributeName, float minValue);
 }
