@@ -56,7 +56,8 @@ public final class QuestStory {
         String json = story.toJson();
         Story fresh = new Story(json);
         Map<String, Object> defaults = new LinkedHashMap<>();
-        for (String name : fresh.getVariablesState().keySet()) {
+        // VariablesState implementuje Iterable<String> - nie ma metody keySet().
+        for (String name : fresh.getVariablesState()) {
             defaults.put(name, fresh.getVariablesState().get(name));
         }
         return new QuestStory(json, defaults);
