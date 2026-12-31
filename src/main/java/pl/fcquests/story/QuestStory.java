@@ -12,7 +12,8 @@ import java.util.Objects;
 
 /**
  * Jeden quest = jeden plik .ink. Ta klasa nie zalezy od Minecrafta.
- * Pamiecia questa sa zmienne globalne (VAR) pliku; zapisujemy tylko te, ktore roznia sie od domyslnych.
+ * Pamiecia questa sa zmienne globalne (VAR) pliku; zapisujemy tylko te,
+ * ktore roznia sie od domyslnych.
  */
 public final class QuestStory {
     private static final String IN_GAME = "w_grze";
@@ -36,6 +37,7 @@ public final class QuestStory {
                 errors.add(message);
             }
         };
+
         Story story = null;
         try {
             // Usuwamy BOM, ktory dodaje np. Notatnik Windows.
@@ -44,13 +46,17 @@ public final class QuestStory {
         } catch (Exception e) {
             errors.add(String.valueOf(e.getMessage()));
         }
+
         if (story == null || !errors.isEmpty()) {
-            throw new IllegalArgumentException(errors.isEmpty() ? "nie udalo sie skompilowac" : String.join("; ", errors));
+            throw new IllegalArgumentException(errors.isEmpty()
+                    ? "nie udalo sie skompilowac"
+                    : String.join("; ", errors));
         }
+
         String json = story.toJson();
         Story fresh = new Story(json);
         Map<String, Object> defaults = new LinkedHashMap<>();
-        for (String name : fresh.getVariablesState()) {
+        for (String name : fresh.getVariablesState().keySet()) {
             defaults.put(name, fresh.getVariablesState().get(name));
         }
         return new QuestStory(json, defaults);
@@ -85,6 +91,8 @@ public final class QuestStory {
         s.bindExternalFunction("ftb_zrobione", a -> w.ftbZrobione(String.valueOf(a[0])), true);
         s.bindExternalFunction("fakt", a -> w.fakt(String.valueOf(a[0]), String.valueOf(a[1])), true);
         s.bindExternalFunction("zywi", a -> w.zywi(String.valueOf(a[0])), true);
+        s.bindExternalFunction("ma_atrybut", a -> w.maAtrybut(String.valueOf(a[0]), ((Number) a[1]).floatValue()), true);
+        s.bindExternalFunction("maAtrybut", a -> w.maAtrybut(String.valueOf(a[0]), ((Number) a[1]).floatValue()), true);
         s.bindExternalFunction("zabierz_item", a -> w.zabierzItem(String.valueOf(a[0]), num(a[1])), false);
         s.bindExternalFunction("daj_item", a -> {
             w.dajItem(String.valueOf(a[0]), num(a[1]));
@@ -173,8 +181,10 @@ public final class QuestStory {
             Map<String, Object> out = new LinkedHashMap<>();
             for (Map.Entry<String, Object> d : defaults.entrySet()) {
                 Object v = story.getVariablesState().get(d.getKey());
-                if (!d.getKey().equals(IN_GAME) && !Objects.equals(v, d.getValue())
-                        && (v instanceof Boolean || v instanceof Integer || v instanceof Float || v instanceof String)) {
+                if (!d.getKey().equals(IN_GAME)
+                        && !Objects.equals(v, d.getValue())
+                        && (v instanceof Boolean || v instanceof Integer
+                        || v instanceof Float || v instanceof String)) {
                     out.put(d.getKey(), v);
                 }
             }
